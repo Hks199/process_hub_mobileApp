@@ -1,0 +1,26 @@
+/** These controls are advisory; the server authorizes every action. */
+export type CaseActions = {
+  caseId: string;
+  status: string;
+  version: number;
+  availableTransitions: string[];
+  currentDepartments: string[];
+  responsibleRoles: string[];
+};
+
+export function matchingActions(caseId: string, status: string, version: number | undefined, transitions: string[], actions: CaseActions): CaseActions | null {
+  if (!Number.isSafeInteger(version) || actions.caseId !== caseId || actions.status !== status || actions.version !== version) return null;
+  const permitted = new Set(transitions);
+  return { ...actions, availableTransitions: actions.availableTransitions.filter(transition => permitted.has(transition)) };
+}
+
+export function assignmentRolesFor(role: string, status: string, customerVerified: boolean): string[] {
+  const roles = role === 'MD' || role === 'PC' ? ['AE', 'BE', 'OE', 'VDR']
+    : role === 'AH' ? ['AE'] : role === 'BH' ? ['BE'] : role === 'OH' ? ['OE', 'VDR'] : [];
+  return roles.filter(candidate => {
+    if (candidate === 'AE') return customerVerified;
+    if (candidate === 'BE') return ['BANK_LOAN', 'SUBSIDY_DONE', 'DISBURSEMENT_REJECTED'].includes(status);
+    if (candidate === 'OE') return status === 'MATERIAL_DISPATCHED';
+    return ['DISBURSEMENT_DONE', 'SEND_TO_VENDOR', 'MATERIAL_NOT_AVAILABLE'].includes(status);
+  });
+}

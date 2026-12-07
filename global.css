@@ -1,0 +1,7 @@
+@import 'tailwindcss';
+@import 'uniwind';
+
+@theme {
+  --color-sunvika-navy: #080b70;
+  --color-sunvika-orange: #ff790f;
+}
