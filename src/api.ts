@@ -97,3 +97,12 @@ export async function request<T = unknown>(path: string, method = 'GET', body?: 
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
   });
 }
+
+/** Send an already serialized command unchanged, including on retries. */
+export async function requestSerialized<T = unknown>(path: string, body: string, token: string, key: string): Promise<T> {
+  return sendRequest<T>(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, 'Idempotency-Key': key },
+    body,
+  });
+}
