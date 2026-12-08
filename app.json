@@ -24,7 +24,8 @@
           "photosPermission": "Allow Process Hub to choose installation photos.",
           "microphonePermission": false
         }
-      ]
+      ],
+      "expo-secure-store"
     ]
   }
 }

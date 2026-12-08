@@ -19,7 +19,7 @@ export function assignmentRolesFor(role: string, status: string, customerVerifie
     : role === 'AH' ? ['AE'] : role === 'BH' ? ['BE'] : role === 'OH' ? ['OE', 'VDR'] : [];
   return roles.filter(candidate => {
     if (candidate === 'AE') return customerVerified;
-    if (candidate === 'BE') return ['BANK_LOAN', 'SUBSIDY_DONE', 'DISBURSEMENT_REJECTED'].includes(status);
+    if (candidate === 'BE') return ['BANK_LOAN', 'BANK_LOAN_DONE', 'DOCUMENT_SUBMITTED_TO_BANK', 'SUBSIDY_DONE', 'DISBURSEMENT_REJECTED'].includes(status);
     if (candidate === 'OE') return status === 'MATERIAL_DISPATCHED';
     return ['DISBURSEMENT_DONE', 'SEND_TO_VENDOR', 'MATERIAL_NOT_AVAILABLE'].includes(status);
   });
