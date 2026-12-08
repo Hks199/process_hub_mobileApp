@@ -1,3 +1,36 @@
-import { StyleSheet } from 'react-native';
+﻿import { StyleSheet } from 'react-native';
 
-export const styles=StyleSheet.create({root:{flex:1,backgroundColor:'#f5f6fb'},container:{width:'100%',maxWidth:720,alignSelf:'center',padding:20,paddingBottom:60},login:{width:'100%',maxWidth:520,alignSelf:'center',padding:28,paddingTop:48,paddingBottom:48},brandContainer:{alignItems:'flex-start'},brandLogo:{width:170,height:58,backgroundColor:'#fff',borderRadius:6},brand:{fontWeight:'800',letterSpacing:2,marginBottom:14},title:{fontSize:32,fontWeight:'800',color:'#161c45',marginTop:28,marginBottom:8},muted:{color:'#68708c',lineHeight:22},top:{flexDirection:'row',justifyContent:'space-between',alignItems:'center'},field:{marginTop:16},label:{fontWeight:'700',color:'#40486c',marginBottom:7},input:{minHeight:48,backgroundColor:'#fff',borderColor:'#d9ddec',borderWidth:1,borderRadius:8,padding:12,color:'#252b50'},button:{backgroundColor:'#ff790f',padding:13,minHeight:48,justifyContent:'center',borderRadius:8,alignItems:'center',marginTop:14},buttonText:{color:'#101454',fontWeight:'800'},secondary:{backgroundColor:'#fff',borderColor:'#d9ddec',borderWidth:1},secondaryText:{color:'#252c62'},card:{backgroundColor:'#fff',borderRadius:10,padding:18,marginTop:12,borderColor:'#e0e3f0',borderWidth:1},cardTitle:{fontWeight:'700',fontSize:16,color:'#171e54'},status:{alignSelf:'flex-start',backgroundColor:'#fff0e3',color:'#9a4400',padding:8,borderRadius:8,overflow:'hidden',marginTop:12,fontWeight:'700'},heading:{fontWeight:'800',fontSize:19,color:'#171e54',marginTop:30,marginBottom:10},choices:{flexGrow:0},chip:{padding:10,minHeight:48,justifyContent:'center',backgroundColor:'#fff',marginRight:8,borderRadius:8},chipActive:{backgroundColor:'#080b70'},chipText:{color:'#303869'},chipActiveText:{color:'#fff'},line:{flexDirection:'row',justifyContent:'space-between',alignItems:'center',borderBottomColor:'#e4e7f2',borderBottomWidth:1,paddingBottom:10},summaryRow:{flexDirection:'row',gap:12,marginTop:18},summary:{flex:1,backgroundColor:'#fff',padding:16,borderRadius:10,borderWidth:1,borderColor:'#e0e3f0'},summaryNumber:{fontSize:28,fontWeight:'800',color:'#171e54'},empty:{padding:24,color:'#68708c',textAlign:'center'},history:{borderLeftWidth:2,borderLeftColor:'#dfe3f3',paddingLeft:12,paddingBottom:18}});
+// Shared Sunvika surface, typography and control styles across all screens.
+export const styles = StyleSheet.create({
+  root:{flex:1,backgroundColor:'#f3f5f9'},
+  container:{width:'100%',maxWidth:720,alignSelf:'center',paddingHorizontal:20,paddingTop:18,paddingBottom:64},
+  login:{width:'100%',maxWidth:520,alignSelf:'center',paddingHorizontal:26,paddingTop:56,paddingBottom:48},
+  brandContainer:{alignItems:'flex-start'},
+  brandLogo:{width:160,height:54,backgroundColor:'#fff',borderRadius:10},
+  brand:{fontWeight:'800',letterSpacing:2.2,fontSize:11,color:'#31456c',marginTop:9,marginBottom:14},
+  title:{fontSize:30,fontWeight:'800',letterSpacing:-0.8,color:'#142044',marginTop:28,marginBottom:8},
+  muted:{color:'#5f6c83',fontSize:14,lineHeight:22},
+  top:{flexDirection:'row',justifyContent:'space-between',alignItems:'center',paddingBottom:18,marginBottom:6,borderBottomWidth:1,borderBottomColor:'#dfe5ef'},
+  field:{marginTop:16},
+  label:{fontWeight:'700',fontSize:13,color:'#43516a',marginBottom:7},
+  input:{minHeight:48,backgroundColor:'#fff',borderColor:'#d5dfea',borderWidth:1,borderRadius:11,paddingHorizontal:14,paddingVertical:12,color:'#1b2a48',fontSize:15},
+  button:{backgroundColor:'#f47d22',paddingHorizontal:16,paddingVertical:12,minHeight:48,justifyContent:'center',borderRadius:11,alignItems:'center',marginTop:14},
+  buttonText:{color:'#172143',fontWeight:'800',fontSize:14},
+  secondary:{backgroundColor:'#fff',borderColor:'#d5dfea',borderWidth:1},
+  secondaryText:{color:'#2a4066'},
+  card:{backgroundColor:'#fff',borderRadius:15,padding:18,marginTop:14,borderColor:'#e1e7f0',borderWidth:1,shadowColor:'#1a3055',shadowOffset:{width:0,height:3},shadowOpacity:0.05,shadowRadius:10,elevation:1},
+  cardTitle:{fontWeight:'800',fontSize:16,color:'#17264b'},
+  status:{alignSelf:'flex-start',backgroundColor:'#fff0e4',color:'#8d430e',paddingHorizontal:12,paddingVertical:8,borderRadius:10,overflow:'hidden',marginTop:12,fontWeight:'700'},
+  heading:{fontWeight:'800',fontSize:19,letterSpacing:-0.3,color:'#17264b',marginTop:28,marginBottom:10},
+  choices:{flexGrow:0,marginVertical:8},
+  chip:{paddingHorizontal:15,paddingVertical:10,minHeight:44,justifyContent:'center',backgroundColor:'#fff',borderColor:'#dfe6f0',borderWidth:1,marginRight:8,borderRadius:11},
+  chipActive:{backgroundColor:'#152751',borderColor:'#152751'},
+  chipText:{color:'#405376',fontWeight:'700',fontSize:13},
+  chipActiveText:{color:'#fff',fontWeight:'700',fontSize:13},
+  line:{flexDirection:'row',justifyContent:'space-between',alignItems:'center',borderBottomColor:'#edf0f5',borderBottomWidth:1,paddingVertical:10,gap:10},
+  summaryRow:{flexDirection:'row',gap:12,marginTop:18},
+  summary:{flex:1,backgroundColor:'#fff',padding:16,borderRadius:14,borderWidth:1,borderColor:'#e1e7f0'},
+  summaryNumber:{fontSize:28,fontWeight:'800',color:'#17264b'},
+  empty:{padding:24,color:'#5f6c83',textAlign:'center'},
+  history:{borderLeftWidth:2,borderLeftColor:'#d7e0ed',paddingLeft:14,paddingBottom:18},
+});
