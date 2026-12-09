@@ -7,10 +7,16 @@ import { presetCaseDates, validateCaseDates, casePageQuery } from '../src/featur
 
 test('stage overview counts the current page and retains new server stages', () => {
   const counts = stageCounts([{status:'BANK_LOAN'}, {status:'BANK_LOAN'}, {status:'FUTURE_STAGE'}]);
-  assert.equal(counts.length, workflowStages.length + 1);
+  assert.equal(counts.length, workflowStages.length + 2);
   assert.equal(counts.find(item => item.status === 'BANK_LOAN').count, 2);
   assert.equal(counts.find(item => item.status === 'ADMIN_REVIEW').count, 0);
   assert.equal(counts.find(item => item.status === 'FUTURE_STAGE').count, 1);
+});
+
+test('stage overview uses role-visible stages and includes visible legacy cases', () => {
+  const counts = stageCounts([{status:'BANK_LOAN'}], ['BANK_LOAN_DONE', 'DISBURSEMENT_SUBMITTED']);
+  assert.deepEqual(counts.map(item=>item.status), ['BANK_LOAN_DONE','DISBURSEMENT_SUBMITTED','BANK_LOAN']);
+  assert.ok(!counts.some(item=>item.status==='INSTALLATION_DONE'));
 });
 
 test('pipeline searches only loaded cases and applies the stage filter', () => {
@@ -38,6 +44,6 @@ test('date presets use inclusive UTC days and keep filters on subsequent pages',
   assert.deepEqual(presetCaseDates('month',now),{from:'2025-12-03',to:'2026-01-01'});
   assert.equal(validateCaseDates({from:'2026-02-30',to:''}),'Enter valid calendar dates.');
   assert.equal(validateCaseDates({from:'2026-02-02',to:'2026-02-01'}),'From date must not be after to date.');
-  const params=new URLSearchParams(casePageQuery({from:'2026-01-01',to:'2026-01-10'},'test-cursor'));
-  assert.equal(params.get('from'),'2026-01-01');assert.equal(params.get('to'),'2026-01-10');assert.equal(params.get('cursor'),'test-cursor');
+  const params=new URLSearchParams(casePageQuery({from:'2026-01-01',to:'2026-01-10'},'test-cursor','vendor-id'));
+  assert.equal(params.get('from'),'2026-01-01');assert.equal(params.get('to'),'2026-01-10');assert.equal(params.get('cursor'),'test-cursor');assert.equal(params.get('vendor'),'vendor-id');
 });

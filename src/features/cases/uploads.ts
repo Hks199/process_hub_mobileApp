@@ -1,9 +1,18 @@
-export type UploadKind = 'INSTALLATION_PHOTO' | 'DCR_CERTIFICATE';
+export type UploadKind = 'INSTALLATION_PHOTO' | 'DCR_CERTIFICATE' | 'VENDOR_INVOICE';
+
+/** Some file pickers omit a MIME type; the server still checks the file signature. */
+export function uploadContentType(contentType:string, name:string):string {
+  const type=contentType.trim().toLowerCase();
+  if(type && type!=='application/octet-stream') return type;
+  const extension=name.toLowerCase().match(/\.([a-z0-9]+)$/)?.[1];
+  return ({jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',webp:'image/webp',pdf:'application/pdf'} as Record<string,string>)[extension||'']||type;
+}
+
 export type CleanUpload = { uploadId: string; key: string; kind: string; category?: string };
 
 export function validateUpload(kind: UploadKind, contentType: string, size: number): void {
-  const allowed = ['image/jpeg', 'image/png', 'image/webp', ...(kind === 'DCR_CERTIFICATE' ? ['application/pdf'] : [])];
-  if (!allowed.includes(contentType)) throw new Error(kind === 'DCR_CERTIFICATE' ? 'Choose a JPEG, PNG, WebP or PDF file with a supported content type.' : 'Choose a JPEG, PNG or WebP photo with a supported content type.');
+  const allowed = ['image/jpeg', 'image/png', 'image/webp', ...(kind !== 'INSTALLATION_PHOTO' ? ['application/pdf'] : [])];
+  if (!allowed.includes(contentType)) throw new Error(kind !== 'INSTALLATION_PHOTO' ? 'Choose a JPEG, PNG, WebP or PDF file with a supported content type.' : 'Choose a JPEG, PNG or WebP photo with a supported content type.');
   if (!Number.isSafeInteger(size) || size < 1 || size > 10 * 1024 * 1024) throw new Error('Choose a non-empty file no larger than 10 MB.');
 }
 
@@ -22,4 +31,8 @@ export function isPickerCacheFile(uri: string, cacheUri: string, folder: 'Docume
 
 export function confirmedUpload(uploads: CleanUpload[], expected: CleanUpload): boolean {
   return uploads.some(item => item.uploadId === expected.uploadId && item.key === expected.key && item.kind === expected.kind);
+}
+
+export function uploadForStage(kind:string, stage:string):boolean {
+  return stage === 'INSTALLATION_DONE' ? kind === 'INSTALLATION_PHOTO' : stage === 'DCR_DONE' && ['DCR_CERTIFICATE','VENDOR_INVOICE'].includes(kind);
 }

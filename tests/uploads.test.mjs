@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { confirmedUpload, isPickerCacheFile, validateUpload } from '../src/features/cases/uploads.ts';
+import { confirmedUpload, isPickerCacheFile, uploadContentType, uploadForStage, validateUpload } from '../src/features/cases/uploads.ts';
 import { sendRequest } from '../src/api.ts';
 
 test('upload validation follows kind, content type and 10 MiB limit', () => {
@@ -41,4 +41,18 @@ test('retry sends the same registered upload ID, MIME and immutable bytes', asyn
     assert.deepEqual(calls[0], calls[1]);
     assert.equal(calls[1].body, body);
   } finally { globalThis.fetch = original; }
+});
+
+test('picker files without a MIME type use their supported extension', () => {
+  assert.equal(uploadContentType('', 'PHOTO.JPG'),'image/jpeg');
+  assert.equal(uploadContentType('application/octet-stream', 'photo.png'),'image/png');
+  assert.equal(uploadContentType('', 'photo.heic'),'');
+  assert.equal(uploadContentType('image/png', 'photo.jpg'),'image/png');
+});
+
+test('DCR retains both certificate and invoice uploads', () => {
+  assert.equal(uploadForStage('DCR_CERTIFICATE','DCR_DONE'),true);
+  assert.equal(uploadForStage('VENDOR_INVOICE','DCR_DONE'),true);
+  assert.equal(uploadForStage('INSTALLATION_PHOTO','DCR_DONE'),false);
+  assert.doesNotThrow(()=>validateUpload('VENDOR_INVOICE','application/pdf',1));
 });
