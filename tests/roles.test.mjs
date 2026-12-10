@@ -8,7 +8,7 @@ for (const role of roles) {
   assert(navigation.includes('PIPELINE'), `${role} can access the pipeline`);
   assert.equal(navigation.includes('CUSTOMERS'), ['MD', 'PC', 'AH'].includes(role));
   assert.equal(navigation.includes('TEAM'), role === 'MD');
-  assert.equal(navigation.includes('VALUES'), role === 'MD');
+  assert.equal(navigation.includes('VALUES'), false);
   assert.equal(navigation.includes('MASTER'), ['MD', 'PC'].includes(role));
 }
 assert.deepEqual(navigationFor('UNKNOWN'), []);

@@ -4,9 +4,10 @@ export function navigationFor(role: string): string[] {
   return [
     'PIPELINE',
     ...(['MD', 'PC', 'AH'].includes(role) ? ['CUSTOMERS'] : []),
-    ...(role === 'MD' ? ['TEAM', 'VALUES'] : []),
+    ...(role === 'MD' ? ['TEAM'] : []),
     'DASHBOARD',
     ...(['MD', 'PC'].includes(role) ? ['MASTER'] : []),
+    'QUERIES',
     'NOTIFICATIONS',
     'PROFILE',
   ];
