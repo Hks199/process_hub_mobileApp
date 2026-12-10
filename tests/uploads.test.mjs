@@ -53,6 +53,8 @@ test('picker files without a MIME type use their supported extension', () => {
 test('DCR retains both certificate and invoice uploads', () => {
   assert.equal(uploadForStage('DCR_CERTIFICATE','DCR_DONE'),true);
   assert.equal(uploadForStage('VENDOR_INVOICE','DCR_DONE'),true);
+  assert.equal(uploadForStage('METER_PAYMENT_RECEIPT','DCR_DONE'),true);
+  assert.doesNotThrow(()=>validateUpload('METER_PAYMENT_RECEIPT','application/pdf',1));
   assert.equal(uploadForStage('INSTALLATION_PHOTO','DCR_DONE'),false);
   assert.doesNotThrow(()=>validateUpload('VENDOR_INVOICE','application/pdf',1));
 });
