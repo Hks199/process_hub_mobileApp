@@ -33,8 +33,8 @@ test('pipeline searches only loaded cases and applies the stage filter', () => {
 });
 
 test('finance filters are shown only to backend-authorized roles', () => {
-  for (const role of ['MD', 'PC', 'AH', 'BH', 'BE']) assert(dashboardFilterFields(role).some(([key]) => key === 'disbursement'));
-  for (const role of ['AE', 'OH', 'OE', 'VDR', 'DISCOM', 'UNKNOWN']) assert(!dashboardFilterFields(role).some(([key]) => key === 'disbursement'));
+  for (const role of ['MD', 'PC', 'AH', 'BH', 'BE', 'DISCOM']) assert(dashboardFilterFields(role).some(([key]) => key === 'disbursement'));
+  for (const role of ['AE', 'OH', 'OE', 'VDR', 'UNKNOWN']) assert(!dashboardFilterFields(role).some(([key]) => key === 'disbursement'));
 });
 
 test('date presets use inclusive UTC days and keep filters on subsequent pages', () => {

@@ -1,0 +1,209 @@
+import { HeadObjectCommand } from '@aws-sdk/client-s3';
+import { CustomerModel } from '../models/customer.model.js';
+import { ProcessCustomerModel } from '../models/process-customer.model.js';
+import { isChhattisgarh } from '../process/ppa.js';
+import type { RequestHandler } from 'express';
+import { Types } from 'mongoose';
+import { createHash } from 'node:crypto';
+import { isAssigned } from '../process/access.js';
+import { parseMeteringDetails } from '../process/metering.js';
+import { toPaise,verifiedPaise } from '../process/money.js';
+import { ProcessCaseModel } from '../process/process-case.model.js';
+import { ProcessSettingModel } from '../process/process-setting.model.js';
+import { ProcessUserModel } from '../process/process-user.model.js';
+import { parseSubsidyDetails } from '../process/subsidy.js';
+import { STATUSES,validateTransition,type ProcessStatus } from '../process/workflow.js';
+import { actor,availableCaseActions,bankApprovalVerified,bucket,caseResponse,dateOnly,documentReadiness,fail,getCase,getCustomerCase,notifyTransition,resolveActivityNames,s3,text } from './api.shared.js';
+
+export const getApiCasesByidAvailableActions: RequestHandler = async (req, res) => { res.json(await availableCaseActions(await getCase(req), actor(req))); };
+
+export const getApiCustomersBycustomerIdAvailableActions: RequestHandler = async (req, res) => { res.json(await availableCaseActions(await getCustomerCase(req), actor(req))); };
+
+export const getApiCasesByidTimeline: RequestHandler = async (req, res) => {
+  const item = await getCase(req);
+  await item.populate('history.actor', 'name role');
+  const result = await resolveActivityNames(caseResponse(item, actor(req)));
+  res.json({ caseId: item.id, items: result.history });
+};
+
+export const getApiCustomersBycustomerIdTimeline: RequestHandler = async (req, res) => {
+  const item = await getCustomerCase(req);
+  await item.populate('history.actor', 'name role');
+  const result = await resolveActivityNames(caseResponse(item, actor(req)));
+  res.json({ caseId: item.id, items: result.history });
+};
+
+export const transitionCase: RequestHandler = async (req, res) => {
+  const item = await getCase(req), user = actor(req), to = text(req.body?.status, 50) as ProcessStatus;
+  const key = req.get('Idempotency-Key');
+  if (key !== undefined && !/^[A-Za-z0-9._:-]{1,128}$/.test(key)) fail(400, 'Invalid idempotency key');
+  const keyHash = key ? createHash('sha256').update(`${user.id}\0${key}`).digest('hex') : undefined;
+  const commandHash = keyHash ? createHash('sha256').update(stableJson(req.body)).digest('hex') : undefined;
+  const previous = keyHash ? item.history.find(entry => entry.idempotencyKeyHash === keyHash) : undefined;
+  if (previous) {
+    if (previous.commandHash !== commandHash) fail(409, 'Idempotency key was already used for a different transition');
+    return res.json(caseResponse(item, user));
+  }
+  const expectedVersion: unknown = req.body?.expectedVersion;
+  if (expectedVersion !== undefined && (!Number.isSafeInteger(expectedVersion) || (expectedVersion as number) < 0)) fail(400, 'Invalid expected version');
+  if (expectedVersion !== undefined && expectedVersion !== (item.__v ?? 0)) fail(409, 'The case changed; reload and try again');
+  if (!STATUSES.includes(to)) fail(400, 'Invalid status');
+  const keys: string[] = Array.isArray(req.body?.attachmentKeys) ? req.body.attachmentKeys.map((k: unknown) => text(k, 300)) : [];
+  if (keys.length > 100 || new Set(keys).size !== keys.length) fail(400, 'Invalid attachments');
+  const totalPaidPaise = verifiedPaise(item.disbursements);
+  const storedLoanPaise = item.loanAmountPaise ?? toPaise(item.loanAmount ?? 0);
+  const amount = Number(req.body?.disbursementAmount), loanAmount = Number(req.body?.loanAmount);
+  const assigned = isAssigned(user.role, user.id, item);
+  if (to === 'BANK_LOAN_DONE' && item.status !== 'BANK_LOAN' && !(await documentReadiness(item)).ready) fail(400, 'Verify Aadhaar front and back, PAN, bank passbook, electricity bill and roof photo before bank processing');
+  let minimumInstallationPhotos = 20;
+  if (to === 'INSTALLATION_DONE') {
+    const configured = await ProcessSettingModel.findOne({ key: 'min_installation_photos' }).lean();
+    if (configured) {
+      const value = configured.values?.[0];
+      if (configured.values?.length !== 1 || typeof value !== 'string' || !/^(?:[1-9]\d?|100)$/.test(value)) fail(503, 'The configured installation photo minimum is invalid');
+      minimumInstallationPhotos = Number(value);
+    }
+  }
+  try { validateTransition({ from: item.status as ProcessStatus, to, role: user.role, assigned, remark: text(req.body?.remark, 1000), utr: text(req.body?.utr, 100), loanAmount, disbursementAmount: amount, attachmentKeys: keys, minimumInstallationPhotos, hasOutstandingLoan: storedLoanPaise > totalPaidPaise }); }
+  catch (error) { return fail(400, (error as Error).message); }
+  if (to === 'DOCUMENT_SUBMITTED_TO_BANK' && !bankApprovalVerified(item)) fail(400, 'BH must verify the current Digital Approval Letter And Quotation before bank submission');
+  if (to === 'DOCUMENT_SUBMITTED_TO_BANK' && !item.assignedBE) fail(400, 'Assign a BANK and DISCOM Executive before submitting documents to the bank');
+  if (to === 'DOCUMENT_SUBMITTED_TO_BANK' && (!item.bankProgress?.status || ['NOT_STARTED', 'DOCUMENT_PREPARATION'].includes(item.bankProgress.status))) item.set('bankProgress.status', 'DOCUMENT_SENT_TO_BANK');
+  let selectedBankVendor: { _id: Types.ObjectId; name: string } | null = null;
+  if (to === 'BANK_LOAN_DONE') {
+    const document = item.documents.find(d => d.documentType === 'DIGITAL_APPROVAL_LETTER_AND_QUOTATION' && d.source === 'S3' && d.mimeType === 'application/pdf' && ['CLEAN', 'NOT_SCANNED'].includes(d.scanStatus ?? '') && d.key);
+    if (!document) fail(400, 'Upload the Digital Approval Letter And Quoatation PDF before marking Online Bank Loan Form Filled');
+    if (!Types.ObjectId.isValid(req.body?.vendorId)) fail(400, 'Choose an active vendor');
+    selectedBankVendor = await ProcessUserModel.findOne({ _id: req.body.vendorId, role: 'VDR', isActive: true }).select('name').lean();
+    if (!selectedBankVendor) fail(400, 'Choose an active vendor');
+    item.selectedVendor = selectedBankVendor._id;
+  }
+  let stageDetails: Record<string, string | Date>;
+  try { stageDetails = parseMeteringDetails(to, req.body?.stageDetails); }
+  catch (error) { return fail(400, (error as Error).message); }
+  for (const [field, value] of Object.entries(stageDetails)) item.set(`metering.${field}`, value);
+  let subsidyDetails: Record<string, string | number | Date>;
+  try { subsidyDetails = parseSubsidyDetails(to, req.body?.subsidyDetails); }
+  catch (error) { return fail(400, (error as Error).message); }
+  if (to === 'SUBSIDY_DONE' && subsidyDetails.completionDate instanceof Date && item.subsidy?.submittedDate && subsidyDetails.completionDate < item.subsidy.submittedDate) fail(400, 'Subsidy completion date cannot be before the submission date');
+  for (const [field, value] of Object.entries(subsidyDetails)) item.set(`subsidy.${field}`, value);
+  if (to === 'SENT_FOR_SUBSIDY' || to === 'SUBSIDY_IN_PROCESS' || to === 'SUBSIDY_DONE') {
+    item.set('subsidy.status', to === 'SENT_FOR_SUBSIDY' ? 'SENT' : to === 'SUBSIDY_IN_PROCESS' ? 'IN_PROCESS' : 'DONE');
+    item.set('subsidy.updatedAt', new Date());
+    if (to === 'SENT_FOR_SUBSIDY') item.set('subsidy.submittedBy', new Types.ObjectId(user.id));
+    if (to === 'SUBSIDY_DONE') item.set('subsidy.completedBy', new Types.ObjectId(user.id));
+  }
+  if (['INSTALLATION_HOLD', 'INSTALLATION_IN_PROCESS', 'INSTALLATION_DONE'].includes(to) && !item.assignedOE) fail(400, 'Assign an operation executive before updating installation');
+  let vendorHandoff: { vendor: string } | undefined;
+  if (to === 'SEND_TO_VENDOR') {
+    if (totalPaidPaise <= 0) fail(400, 'A verified disbursement is required before sending to the vendor');
+    if (!item.materials.length) fail(400, 'Save material requirements before sending to the vendor');
+    // New cases use the vendor selected during loan processing. Legacy cases may already have a vendor assignment.
+    const vendorId = item.selectedVendor ?? item.assignedVendor;
+    if (!vendorId) fail(400, 'Select or assign a vendor before sending the case');
+    const vendor = await ProcessUserModel.findOne({ _id: vendorId, role: 'VDR', isActive: true }).select('name').lean();
+    if (!vendor) fail(400, 'The selected vendor is inactive or unavailable; contact an administrator');
+    vendorHandoff = { vendor: vendor.name };
+    const previousId = item.assignedVendor?.toString();
+    if (previousId !== vendor._id.toString()) {
+      const previous = previousId ? await ProcessUserModel.findById(previousId).select('name').lean() : null;
+      item.assignedVendor = vendor._id;
+      item.history.push({ kind: 'ASSIGNMENT', actor: new Types.ObjectId(user.id), actorName: user.name, actorRole: user.role, at: new Date(), remark: 'Vendor assigned automatically when the case was sent', before: { role: 'VDR', userId: previousId, userName: previousId ? previous?.name || 'Unknown user' : 'Unassigned' }, after: { role: 'VDR', userId: vendor._id.toString(), userName: vendor.name } });
+    }
+  }
+  let dispatchUpdate: { expectedDispatchDate?: Date; remark: string; updatedBy: Types.ObjectId; updatedAt: Date; dispatchedAt?: Date } | undefined;
+  if (to === 'MATERIAL_NOT_AVAILABLE') {
+    dispatchUpdate = { expectedDispatchDate: dateOnly(req.body?.expectedDispatchDate), remark: text(req.body?.remark, 1000), updatedBy: new Types.ObjectId(user.id), updatedAt: new Date() };
+    item.set('vendorDispatch', dispatchUpdate);
+  } else if (to === 'MATERIAL_DISPATCHED') {
+    dispatchUpdate = { ...(item.vendorDispatch?.expectedDispatchDate ? { expectedDispatchDate: item.vendorDispatch.expectedDispatchDate } : {}), remark: text(req.body?.remark, 1000), updatedBy: new Types.ObjectId(user.id), updatedAt: new Date(), dispatchedAt: new Date() };
+    item.set('vendorDispatch', dispatchUpdate);
+  }
+  if (to === 'DISBURSEMENT_SUBMITTED') {
+    if (item.bankProgress?.status === 'LOAN_REJECTED') fail(400, 'Resolve the rejected loan before submitting a disbursement');
+    let loanPaise: number, amountPaise: number;
+    try { loanPaise = toPaise(req.body?.loanAmount); amountPaise = toPaise(req.body?.disbursementAmount); }
+    catch (error) { return fail(400, (error as Error).message); }
+    if (storedLoanPaise && storedLoanPaise !== loanPaise) fail(400, 'Loan amount does not match the existing loan');
+    if (amountPaise + totalPaidPaise > loanPaise) fail(400, 'Disbursement exceeds the outstanding loan');
+    if (typeof req.body?.utr !== 'string' || req.body.utr.trim().length > 100) fail(400, 'UTR must be at most 100 characters');
+    const utr = req.body.utr.trim().toUpperCase().replace(/\s+/g, '');
+    if (!/^[A-Z0-9-]{1,100}$/.test(utr)) fail(400, 'UTR must contain only letters, numbers, spaces or hyphens');
+    const indexes = await ProcessCaseModel.collection.indexes();
+    if (!indexes.some(index => index.name === 'unique_process_utr' && index.unique === true && Object.keys(index.key ?? {}).length === 1 && index.key?.utrKeys === 1 && Object.keys(index.partialFilterExpression ?? {}).length === 1 && index.partialFilterExpression?.['utrKeys.0']?.$exists === true && Object.keys(index.partialFilterExpression['utrKeys.0']).length === 1)) fail(503, 'The UTR uniqueness index must be initialized before submitting disbursements');
+    if (await ProcessCaseModel.exists({ $or: [{ 'pendingDisbursement.utr': { $exists: true, $ne: null } }, { 'disbursements.0': { $exists: true } }], 'utrKeys.0': { $exists: false } })) fail(503, 'Existing disbursements require UTR index migration before submitting payments');
+    if (item.disbursements.some(payment => payment.utr.toUpperCase().replace(/\s+/g, '') === utr) || item.utrKeys.includes(utr) && !item.rejectedDisbursements.some(payment => payment.utr === utr)) fail(409, 'This UTR is already recorded for the case');
+    if (!item.utrKeys.includes(utr)) item.utrKeys.push(utr);
+    item.loanAmount = loanPaise / 100; item.loanAmountPaise = loanPaise;
+    const disbursementDate = req.body?.disbursementDate === undefined || req.body.disbursementDate === '' ? undefined : dateOnly(req.body.disbursementDate);
+    item.pendingDisbursement = { amount: amountPaise / 100, amountPaise, utr, submittedBy: new Types.ObjectId(user.id), submittedAt: new Date(), ...(disbursementDate ? { disbursementDate } : {}) };
+  }
+  if (to === 'DISBURSEMENT_DONE') {
+    if (!item.pendingDisbursement?.amount || !item.pendingDisbursement.utr) fail(400, 'No disbursement awaits verification');
+    if (!item.pendingDisbursement.submittedBy) fail(400, 'Disbursement submitter is missing; review the record');
+    if (item.pendingDisbursement.submittedBy.toString() === user.id) fail(403, 'A different user must verify the disbursement');
+    const pendingPaise = item.pendingDisbursement.amountPaise ?? toPaise(item.pendingDisbursement.amount);
+    if (pendingPaise <= 0 || pendingPaise + totalPaidPaise > storedLoanPaise) fail(400, 'Disbursement exceeds the outstanding loan');
+    item.disbursements.push({ amount: pendingPaise / 100, amountPaise: pendingPaise, utr: item.pendingDisbursement.utr, submittedBy: item.pendingDisbursement.submittedBy, ...(item.pendingDisbursement.submittedAt ? { submittedAt: item.pendingDisbursement.submittedAt } : {}), ...(item.pendingDisbursement.disbursementDate ? { disbursementDate: item.pendingDisbursement.disbursementDate } : {}), verifiedBy: new Types.ObjectId(user.id), verifiedAt: new Date() });
+    item.set('pendingDisbursement', undefined);
+  }
+  let rejected: { amount: number; utr: string; submittedBy: string } | undefined;
+  if (to === 'DISBURSEMENT_REJECTED') {
+    if (!item.pendingDisbursement?.utr || !item.pendingDisbursement.amount || !item.pendingDisbursement.submittedBy) fail(400, 'No disbursement awaits review');
+    rejected = { amount: item.pendingDisbursement.amount, utr: item.pendingDisbursement.utr, submittedBy: item.pendingDisbursement.submittedBy.toString() };
+    item.rejectedDisbursements.push({ amount: item.pendingDisbursement.amount, amountPaise: item.pendingDisbursement.amountPaise ?? toPaise(item.pendingDisbursement.amount), utr: item.pendingDisbursement.utr, submittedBy: item.pendingDisbursement.submittedBy, ...(item.pendingDisbursement.submittedAt ? { submittedAt: item.pendingDisbursement.submittedAt } : {}), ...(item.pendingDisbursement.disbursementDate ? { disbursementDate: item.pendingDisbursement.disbursementDate } : {}), rejectedBy: new Types.ObjectId(user.id), rejectedAt: new Date(), reason: text(req.body?.remark, 1000) });
+    item.set('pendingDisbursement', undefined);
+  }
+  if (to === 'DCR_DONE') {
+    const uploadedKinds = new Set(item.pendingUploads.filter(p => keys.includes(p.key) && p.uploadedBy.toString() === user.id && p.uploadedAt && p.sha256 && p.size).map(p => p.kind));
+    if (!uploadedKinds.has('DCR_CERTIFICATE') || !uploadedKinds.has('VENDOR_INVOICE')) fail(400, 'Upload both the DCR certificate and vendor invoice before completing DCR');
+  }
+  for (const key of keys) {
+    const pending = item.pendingUploads.find(p => p.key === key && p.uploadedBy.toString() === user.id);
+    const expected = to === 'INSTALLATION_DONE' ? ['INSTALLATION_PHOTO'] : to === 'DCR_DONE' ? ['DCR_CERTIFICATE', 'VENDOR_INVOICE', 'METER_PAYMENT_RECEIPT'] : [];
+    if (!pending || !expected.includes(pending.kind) || !pending.uploadedAt || !pending.sha256 || !pending.size || !bucket) fail(400, 'Upload every attachment before completing the stage');
+    const head = await s3.send(new HeadObjectCommand({ Bucket: bucket, Key: key }));
+    if (!head.ContentLength || head.ContentLength > 10 * 1024 * 1024 || head.ContentLength !== pending.size || head.ContentType !== pending.contentType || head.Metadata?.sha256 !== pending.sha256) fail(400, 'Uploaded file does not match the validated attachment');
+    item.attachments.push({ key, kind: pending.kind, ...(pending.category ? { category: pending.category } : {}), scanStatus: pending.scanStatus === 'CLEAN' ? 'CLEAN' : 'NOT_SCANNED', uploadedAt: pending.uploadedAt, uploadedBy: new Types.ObjectId(user.id) });
+  }
+  item.set('pendingUploads', item.pendingUploads.filter(p => !keys.includes(p.key)));
+  const from = item.status;
+  // A subsequent disbursement after subsidy must not restart installation.
+  const finalStatus = to === 'DISBURSEMENT_DONE' && item.history.some(h => h.toStatus === 'SUBSIDY_DONE') ? 'SUBSIDY_DONE' : to;
+  item.status = finalStatus;
+  item.history.push({ kind: 'STATUS', actor: new Types.ObjectId(user.id), actorName: user.name, actorRole: user.role, requestId: res.locals.requestId, ...(keyHash && commandHash ? { idempotencyKeyHash: keyHash, commandHash } : {}), at: new Date(), fromStatus: from, toStatus: finalStatus, remark: text(req.body?.remark, 1000), after: rejected ?? dispatchUpdate ?? vendorHandoff ?? (selectedBankVendor ? { selectedVendor: selectedBankVendor.name } : undefined) ?? (Object.keys(subsidyDetails).length ? { subsidyDetails } : Object.keys(stageDetails).length ? { stageDetails } : to === 'DISBURSEMENT_DONE' ? { verification: 'DISBURSEMENT_DONE' } : undefined) });
+  notifyTransition(item, to, from as ProcessStatus, text(req.body?.remark, 1000));
+  if (to === 'DCR_DONE') {
+    const customer = item.customerSource === 'PROCESS' ? await ProcessCustomerModel.findById(item.customer).select('state').lean() : await CustomerModel.findById(item.customer).select('state').lean();
+    if (isChhattisgarh(customer?.state)) {
+      item.notifications.push({ targetRole: 'PC', message: 'DCR complete: create the Chhattisgarh PPA', createdAt: new Date(), readBy: [] });
+      item.notifications.push({ targetRole: 'PC', message: 'DCR complete: create the CSPDCL application', createdAt: new Date(), readBy: [] });
+      if (item.notifications.length > 300) item.set('notifications', item.notifications.slice(-300));
+    }
+  }
+  try { await item.save(); }
+  catch (error) {
+    if (keyHash && (error as Error).name === 'VersionError') {
+      const current = await getCase(req);
+      const committed = current.history.find(entry => entry.idempotencyKeyHash === keyHash);
+      if (committed && committed.commandHash === commandHash) return res.json(caseResponse(current, user));
+      if (committed) fail(409, 'Idempotency key was already used for a different transition');
+    }
+    throw error;
+  }
+  res.json(caseResponse(item, user));
+};
+
+export const postApiCustomersBycustomerIdWorkflowTransition: RequestHandler = async (req, res, next) => {
+  if (req.body?.expectedVersion === undefined || !req.get('Idempotency-Key')) fail(400, 'Expected version and Idempotency-Key are required');
+  const item = await getCustomerCase(req);
+  (req.params as Record<string, string>).id = item.id;
+  if (req.body?.targetStatus !== undefined) req.body.status = req.body.targetStatus;
+  return transitionCase(req, res, next);
+};
+
+function stableJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`;
+  if (value && typeof value === 'object') return `{${Object.entries(value as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b)).map(([key, entry]) => `${JSON.stringify(key)}:${stableJson(entry)}`).join(',')}}`;
+  return JSON.stringify(value) ?? 'null';
+}

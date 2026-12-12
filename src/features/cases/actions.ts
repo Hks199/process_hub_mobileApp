@@ -16,10 +16,10 @@ export function matchingActions(caseId: string, status: string, version: number 
 
 export function assignmentRolesFor(role: string, status: string, customerVerified: boolean): string[] {
   const roles = role === 'MD' || role === 'PC' ? ['AE', 'BE', 'OE', 'VDR']
-    : role === 'AH' ? ['AE'] : role === 'BH' ? ['BE'] : role === 'OH' ? ['OE', 'VDR'] : [];
+    : role === 'AH' ? ['AE'] : ['BH','DISCOM'].includes(role || '') ? ['BE'] : role === 'OH' ? ['OE', 'VDR'] : [];
   return roles.filter(candidate => {
     if (candidate === 'AE') return customerVerified;
-    if (candidate === 'BE') return ['BANK_LOAN', 'BANK_LOAN_DONE', 'DOCUMENT_SUBMITTED_TO_BANK', 'SUBSIDY_DONE', 'DISBURSEMENT_REJECTED'].includes(status);
+    if (candidate === 'BE') return ['NAME_CHANGE', 'NAME_CORRECTION', 'NAME_CHANGE_IN_PROCESS', 'NAME_CORRECTION_IN_PROCESS', 'BANK_LOAN', 'BANK_LOAN_DONE', 'DOCUMENT_SUBMITTED_TO_BANK', 'SUBSIDY_DONE', 'DISBURSEMENT_REJECTED'].includes(status);
     if (candidate === 'OE') return ['MATERIAL_DISPATCHED', 'INSTALLATION_HOLD', 'INSTALLATION_IN_PROCESS'].includes(status);
     return ['DISBURSEMENT_DONE', 'SEND_TO_VENDOR', 'MATERIAL_NOT_AVAILABLE'].includes(status);
   });

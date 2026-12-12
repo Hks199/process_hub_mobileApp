@@ -1,0 +1,206 @@
+import { PROCESS_ROLE_LABELS } from '../process/roles.js';
+import type { RequestHandler } from 'express';
+import { Types } from 'mongoose';
+import { CustomerDocumentModel } from '../models/customer-document.model.js';
+import { CustomerModel } from '../models/customer.model.js';
+import { ProcessCustomerModel } from '../models/process-customer.model.js';
+import { caseReadVisibility,isAssigned,visibleCaseStages } from '../process/access.js';
+import { toPaise,verifiedPaise } from '../process/money.js';
+import { decodeCaseCursor,encodeCaseCursor } from '../process/pagination.js';
+import { ProcessCaseModel } from '../process/process-case.model.js';
+import { ProcessUserModel } from '../process/process-user.model.js';
+import { type ProcessRole } from '../process/roles.js';
+import { availableTransitions,type ProcessStatus } from '../process/workflow.js';
+import { actor,bankApprovalVerified,caseResponse,dateOnly,documentReadiness,fail,getCase,id,notifyCase,populateCustomers,requireRole,resolveActivityNames,text } from './api.shared.js';
+
+export const getApiCases: RequestHandler = async (req, res) => {
+  const rows = await ProcessCaseModel.find(caseReadVisibility(actor(req).role, actor(req).id)).select('customer customerSource status subsidy.status updatedAt assignedAE').sort({ updatedAt: -1 }).limit(200).lean();
+  await Promise.all([populateCustomers(rows), ProcessCaseModel.populate(rows, { path: 'assignedAE', select: 'name' })]); res.json(rows);
+};
+
+export const getApiCasesPage: RequestHandler = async (req, res) => {
+  const rawLimit = req.query.limit;
+  if (rawLimit !== undefined && (typeof rawLimit !== 'string' || !/^\d+$/.test(rawLimit))) fail(400, 'Invalid page size');
+  const limit = rawLimit === undefined ? 100 : Number(rawLimit);
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 200) fail(400, 'Page size must be between 1 and 200');
+  let cursor: ReturnType<typeof decodeCaseCursor>;
+  try { cursor = decodeCaseCursor(req.query.cursor); } catch { return fail(400, 'Invalid cursor'); }
+  const filter = caseReadVisibility(actor(req).role, actor(req).id);
+  if (req.query.vendor !== undefined) {
+    const vendor = new Types.ObjectId(id(req.query.vendor));
+    filter.$and = [{ $or: [{ assignedVendor: vendor }, { assignedVendor: null, selectedVendor: vendor }] }];
+  }
+  if (req.query.state !== undefined) {
+    if (typeof req.query.state !== 'string' || !req.query.state.trim() || req.query.state.trim().length > 120) fail(400, 'Invalid customer state');
+    const escaped = req.query.state.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const state = new RegExp(`^\\s*${escaped}\\s*$`, 'i');
+    const [management, process] = await Promise.all([
+      CustomerModel.find({ state }).select('_id').lean(),
+      ProcessCustomerModel.find({ state }).select('_id').lean()
+    ]);
+    filter.$and = [...((filter.$and as Record<string, unknown>[] | undefined) ?? []), { $or: [
+      { customerSource: { $ne: 'PROCESS' }, customer: { $in: management.map(item => item._id) } },
+      { customerSource: 'PROCESS', customer: { $in: process.map(item => item._id) } }
+    ] }];
+  }
+  const from = req.query.from === undefined ? undefined : dateOnly(req.query.from);
+  const to = req.query.to === undefined ? undefined : dateOnly(req.query.to);
+  if (from && to && from > to) fail(400, 'From date must not be after to date');
+  if (from || to) filter.createdAt = { ...(from ? { $gte: from } : {}), ...(to ? { $lt: new Date(to.getTime() + 86400000) } : {}) };
+  if (req.query.search !== undefined) {
+    if (typeof req.query.search !== 'string' || req.query.search.trim().length > 120) fail(400, 'Invalid search');
+    const term = (req.query.search as string).trim();
+    if (term) {
+      const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const match = new RegExp(escaped, 'i');
+      const criteria = { $or: [{ customerName: match }, { customerCode: match }, { mobileNumber: match }] };
+      const [management, process] = await Promise.all([CustomerModel.find(criteria).select('_id').lean(), ProcessCustomerModel.find(criteria).select('_id').lean()]);
+      filter.$and = [...((filter.$and as Record<string, unknown>[] | undefined) ?? []), { $or: [
+        { customerSource: { $ne: 'PROCESS' }, customer: { $in: management.map(item => item._id) } },
+        { customerSource: 'PROCESS', customer: { $in: process.map(item => item._id) } }
+      ] }];
+    }
+  }
+  const stage = req.query.stage;
+  if (stage !== undefined && (typeof stage !== 'string' || !visibleCaseStages(actor(req).role, actor(req).id).includes(stage as ProcessStatus))) fail(400, 'Invalid stage');
+  // Aggregation does not perform Mongoose's normal ObjectId casting.
+  const countFilter = { ...filter };
+  for (const field of ['assignedAE', 'assignedBE', 'assignedOE', 'assignedVendor']) {
+    if (typeof countFilter[field] === 'string') countFilter[field] = new Types.ObjectId(countFilter[field] as string);
+  }
+  const counts = await ProcessCaseModel.aggregate<{ _id: string; count: number }>([
+    { $match: countFilter }, { $group: { _id: '$status', count: { $sum: 1 } } }
+  ]);
+  const stageCounts = counts.map(row => ({ status: row._id, count: row.count }));
+  const total = stage ? stageCounts.find(row => row.status === stage)?.count ?? 0 : stageCounts.reduce((sum, row) => sum + row.count, 0);
+  if (stage) filter.$and = [...((filter.$and as Record<string, unknown>[] | undefined) ?? []), { status: stage }];
+  if (cursor) filter.$or = [{ updatedAt: { $lt: cursor.updatedAt } }, { updatedAt: cursor.updatedAt, _id: { $lt: cursor.id } }];
+  const rows = await ProcessCaseModel.find(filter).select('customer customerSource status subsidy.status updatedAt assignedAE').sort({ updatedAt: -1, _id: -1 }).limit(limit + 1).lean();
+  const hasMore = rows.length > limit;
+  const items = rows.slice(0, limit);
+  await Promise.all([populateCustomers(items), ProcessCaseModel.populate(items, { path: 'assignedAE', select: 'name' })]);
+  const last = items[items.length - 1];
+  const nextCursor = hasMore && last?.updatedAt ? encodeCaseCursor(last.updatedAt, last._id) : null;
+  res.json({ items, nextCursor, total, stageCounts, visibleStages: visibleCaseStages(actor(req).role, actor(req).id) });
+};
+
+export const getCaseStates: RequestHandler = async (req, res) => {
+  const user = actor(req);
+  const references = await ProcessCaseModel.find(caseReadVisibility(user.role, user.id)).select('customer customerSource').lean();
+  const managementIds = references.filter(item => item.customerSource !== 'PROCESS').map(item => item.customer);
+  const processIds = references.filter(item => item.customerSource === 'PROCESS').map(item => item.customer);
+  const [management, process] = await Promise.all([
+    CustomerModel.distinct('state', { _id: { $in: managementIds } }),
+    ProcessCustomerModel.distinct('state', { _id: { $in: processIds } })
+  ]);
+  const values = [...management, ...process].filter((state): state is string => typeof state === 'string').map(state => state.trim()).filter(Boolean).sort((a, b) => a.localeCompare(b));
+  const unique = new Map<string, string>();
+  for (const state of values) if (!unique.has(state.toLocaleLowerCase())) unique.set(state.toLocaleLowerCase(), state);
+  res.json([...unique.values()]);
+};
+
+export const getCaseVendors: RequestHandler = async (req, res) => {
+  const user = actor(req);
+  const scope = caseReadVisibility(user.role, user.id);
+  // Aggregation does not cast assignment IDs as normal Mongoose queries do.
+  for (const field of ['assignedAE', 'assignedBE', 'assignedOE', 'assignedVendor']) {
+    if (typeof scope[field] === 'string') scope[field] = new Types.ObjectId(scope[field] as string);
+  }
+  const references = await ProcessCaseModel.aggregate([
+    { $match: scope },
+    { $project: { vendor: { $ifNull: ['$assignedVendor', '$selectedVendor'] } } },
+    { $match: { vendor: { $ne: null } } },
+    { $group: { _id: '$vendor' } }
+  ]);
+  const vendors = await ProcessUserModel.find({ _id: { $in: references.map(row => row._id) } }).select('name').sort({ name: 1, _id: 1 }).lean();
+  res.json(vendors);
+};
+
+export const postApiCases: RequestHandler = async (req, res) => {
+  requireRole(actor(req), 'MD', 'PC', 'AH');
+  const customer = id(req.body?.customerId);
+  if (!await CustomerModel.exists({ _id: customer })) fail(404, 'Customer not found');
+  const item = await ProcessCaseModel.create({ customer, history: [{ kind: 'STATUS', actor: actor(req).id, toStatus: 'ADMIN_REVIEW', remark: 'Case created' }] });
+  res.status(201).json(item);
+};
+
+export const getApiCasesByid: RequestHandler = async (req, res) => {
+  const item = await getCase(req), user = actor(req);
+  const assigned = isAssigned(user.role, user.id, item);
+  const outstanding = (item.loanAmountPaise ?? toPaise(item.loanAmount ?? 0)) > verifiedPaise(item.disbursements);
+  const adminView = ['MD', 'PC', 'AH', 'AE'].includes(user.role);
+  const readiness = adminView ? await documentReadiness(item) : undefined;
+  const customerFields = adminView
+    ? 'customerName customerCode mobileNumber alternateNumber siteAddress requiredCapacityKW panelBrand panelTechnology systemType phase category paymentMode district state email remark coApplicantName coApplicantRelation editHistory __v'
+    : 'customerName customerCode mobileNumber siteAddress requiredCapacityKW panelBrand panelTechnology systemType phase district state';
+  await item.populate({ path: 'customer', model: item.customerSource === 'PROCESS' ? ProcessCustomerModel : CustomerModel, select: customerFields });
+  await item.populate(['assignedAE', 'assignedBE', 'assignedOE', 'assignedVendor', 'selectedVendor'].map(path => ({ path, select: 'name role' })));
+  await item.populate('history.actor', 'name role');
+  if (['MD', 'PC', 'AH', 'BH', 'DISCOM', 'BE', 'VDR'].includes(user.role)) await item.populate(['pendingDisbursement.submittedBy', 'disbursements.submittedBy', 'disbursements.verifiedBy', 'rejectedDisbursements.submittedBy', 'rejectedDisbursements.rejectedBy'].map(path => ({ path, select: 'name role' })));
+  const result = await resolveActivityNames(caseResponse(item, user));
+  res.json({ ...result, ...(readiness ? { documentReadiness: readiness } : {}), availableTransitions: availableTransitions(item.status as ProcessStatus, user.role, assigned, outstanding).filter(status => status !== 'BANK_LOAN_DONE' || item.status === 'BANK_LOAN' || readiness?.ready) });
+};
+
+export const postApiCasesByidReview: RequestHandler = async (req, res) => {
+  const reviewer = actor(req); requireRole(reviewer, 'MD', 'PC', 'AH', 'BH'); const item = await getCase(req);
+  const documentId = req.body?.documentId ? id(req.body.documentId) : undefined;
+  if (reviewer.role === 'BH' || reviewer.role === 'DISCOM') {
+    if (!documentId || item.status !== 'BANK_LOAN_DONE') fail(400, 'Bank approval review is available at Online Bank Loan Form Filled');
+    const document = item.documents.find(d => d._id.toString() === documentId && d.documentType === 'DIGITAL_APPROVAL_LETTER_AND_QUOTATION' && d.source === 'S3' && d.mimeType === 'application/pdf' && ['CLEAN', 'NOT_SCANNED'].includes(d.scanStatus ?? '') && d.key);
+    if (!document) fail(404, 'Current approval letter PDF not found');
+    const decision = text(req.body?.decision, 20);
+    if (!['VERIFIED', 'REJECTED'].includes(decision)) fail(400, 'Choose VERIFIED or REJECTED');
+    const review = { document: document._id, decision: decision as 'VERIFIED' | 'REJECTED', remark: text(req.body?.remark, 1000), reviewedBy: new Types.ObjectId(reviewer.id), reviewedAt: new Date() };
+    item.set('bankApprovalReview', review);
+    item.history.push({ kind: 'REVIEW', actor: new Types.ObjectId(reviewer.id), actorName: reviewer.name, actorRole: reviewer.role, at: new Date(), remark: `Bank approval letter ${decision.toLowerCase()}`, after: { decision, remark: review.remark } });
+    await item.save(); return res.json(caseResponse(item, reviewer));
+  }
+  if (documentId) {
+    if (item.documents.some(d => d._id.toString() === documentId && d.documentType === 'DIGITAL_APPROVAL_LETTER_AND_QUOTATION')) fail(403, 'The approval letter must be reviewed by BH');
+    const decision = text(req.body?.decision, 20);
+    if (!['VERIFIED', 'REJECTED'].includes(decision)) fail(400, 'Choose VERIFIED or REJECTED');
+    if (!item.documents.some(d => d._id.toString() === documentId) && !(item.customerSource === 'MANAGEMENT' && await CustomerDocumentModel.exists({ _id: documentId, customer: item.customer }))) fail(404, 'Document not found');
+    const review = { document: new Types.ObjectId(documentId), decision: decision as 'VERIFIED' | 'REJECTED', remark: text(req.body?.remark, 1000), reviewedBy: new Types.ObjectId(actor(req).id), reviewedAt: new Date() };
+    item.set('adminReview.documentReviews', [...(item.adminReview?.documentReviews ?? []), review]);
+    item.history.push({ kind: 'REVIEW', actor: new Types.ObjectId(actor(req).id), at: new Date(), after: review });
+  } else {
+    if (typeof req.body?.customerVerified !== 'boolean') fail(400, 'Customer verification is required');
+    const before = item.adminReview?.customerVerified ?? false;
+    item.set('adminReview.customerVerified', req.body.customerVerified);
+    item.history.push({ kind: 'REVIEW', actor: new Types.ObjectId(actor(req).id), at: new Date(), before: { customerVerified: before }, after: { customerVerified: req.body.customerVerified } });
+  }
+  await item.save(); res.json(caseResponse(item, actor(req)));
+};
+
+export const postApiCasesByidAssign: RequestHandler = async (req, res) => {
+  const item = await getCase(req), user = actor(req), target = text(req.body?.role, 10), userId = id(req.body?.userId);
+  const targetRoles: Record<string, { field: 'assignedAE' | 'assignedBE' | 'assignedOE' | 'assignedVendor'; roles: ProcessRole[] }> = {
+    AE: { field: 'assignedAE', roles: ['AH'] }, BE: { field: 'assignedBE', roles: ['BH'] }, OE: { field: 'assignedOE', roles: ['OH'] }, VDR: { field: 'assignedVendor', roles: ['OH'] }
+  };
+  const rule = targetRoles[target]; if (!rule) return fail(400, 'Invalid assignment role');
+  requireRole(user, 'MD', 'PC', ...rule.roles);
+  if (target === 'AE' && !item.adminReview?.customerVerified) fail(400, 'Verify the customer details before assigning an admin executive');
+  const nameAssignment = ['NAME_CHANGE', 'NAME_CORRECTION', 'NAME_CHANGE_IN_PROCESS', 'NAME_CORRECTION_IN_PROCESS'].includes(item.status);
+  if (target === 'BE' && !nameAssignment && !bankApprovalVerified(item)) fail(400, 'BH must verify the current Digital Approval Letter And Quotation before assigning a BANK and DISCOM Executive');
+  if (target === 'BE' && !nameAssignment && !['BANK_LOAN', 'BANK_LOAN_DONE', 'DOCUMENT_SUBMITTED_TO_BANK', 'SUBSIDY_DONE', 'DISBURSEMENT_REJECTED'].includes(item.status)) fail(400, 'Bank assignment is not available at this stage');
+  if (target === 'OE' && !['MATERIAL_DISPATCHED', 'INSTALLATION_HOLD', 'INSTALLATION_IN_PROCESS'].includes(item.status)) fail(400, 'Assign an operation executive after material dispatch');
+  if (target === 'VDR' && (!['DISBURSEMENT_DONE', 'SEND_TO_VENDOR', 'MATERIAL_NOT_AVAILABLE'].includes(item.status) || verifiedPaise(item.disbursements) <= 0)) fail(400, 'Vendor assignment requires a verified disbursement');
+  const assignee = await ProcessUserModel.findOne({ _id: userId, role: target as ProcessRole, isActive: true }).select('name').lean();
+  if (!assignee) fail(400, 'An active user with the selected role is required');
+  const before = item[rule.field]?.toString();
+  const reason = text(req.body?.reason, 1000);
+  if (before && before !== userId && !reason) fail(400, 'A reason is required when reassigning');
+  if (before === userId) return res.json(caseResponse(item, user));
+  const previousUser = before ? await ProcessUserModel.findById(before).select('name').lean() : null;
+  item.set(rule.field, new Types.ObjectId(userId));
+  item.history.push({ kind: 'ASSIGNMENT', actor: new Types.ObjectId(user.id), actorName: user.name, actorRole: user.role, at: new Date(), remark: reason, before: { role: target, userId: before, userName: before ? previousUser?.name || 'Unknown user' : 'Unassigned' }, after: { role: target, userId, userName: assignee.name } });
+  notifyCase(item, `Case assigned to ${PROCESS_ROLE_LABELS[target as ProcessRole]}`, undefined, new Types.ObjectId(userId));
+  await item.save(); res.json(caseResponse(item, actor(req)));
+};
+
+export const getBankLoanVendors: RequestHandler = async (req, res) => {
+  requireRole(actor(req), 'MD', 'PC', 'AH', 'AE');
+  const item = await getCase(req);
+  if (!['LOGIN_DONE', 'NAME_MODIFICATION_DONE', 'NAME_CORRECTION_DONE', 'BANK_LOAN'].includes(item.status)) fail(400, 'Vendor selection is unavailable at this stage');
+  res.json(await ProcessUserModel.find({ role: 'VDR', isActive: true }).select('name').sort({ name: 1 }).lean());
+};

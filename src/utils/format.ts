@@ -1,1 +1,7 @@
-export const label = (value: string): string => value === 'BANK_LOAN_DONE' ? 'Online Bank Loan Form Filled' : value.replaceAll('_', ' ').toLowerCase().replace(/\b\w/g, char => char.toUpperCase());
+const roleNames: Record<string, string> = {
+  MD: 'Managing Director', PC: 'Process Coordinator', AH: 'Admin Head', AE: 'Admin Executive',
+  BH: 'Bank Head', BE: 'BANK and DISCOM Executive', OH: 'Operation Head', OE: 'Operation Executive',
+  VDR: 'Vendor', DISCOM: 'Distribution Company (DISCOM)'
+};
+export const roleLabel = (role: string): string => roleNames[role] ?? role;
+export const label = (value: string): string => roleNames[value] ? roleNames[value] : value === 'BANK_LOAN_DONE' ? 'Online Bank Loan Form Filled' : value.replaceAll('_', ' ').toLowerCase().replace(/\b\w/g, char => char.toUpperCase());

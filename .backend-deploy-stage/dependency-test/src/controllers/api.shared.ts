@@ -1,0 +1,208 @@
+import { S3Client } from '@aws-sdk/client-s3';
+import 'dotenv/config';
+import type { Request } from 'express';
+import { Types } from 'mongoose';
+import { appConfig } from '../config/env.config.js';
+import { CustomerDocumentModel } from '../models/customer-document.model.js';
+import { CustomerModel } from '../models/customer.model.js';
+import { ProcessCustomerModel } from '../models/process-customer.model.js';
+import { ProcessUserModel } from '../process/process-user.model.js';
+import { caseReadVisibility,caseVisibility,isAssigned } from '../process/access.js';
+import { bankDocumentReadiness } from '../process/document-readiness.js';
+import { loanSummary,toPaise,verifiedPaise } from '../process/money.js';
+import { ProcessCaseModel } from '../process/process-case.model.js';
+import { equivalentRoles, type ProcessRole } from '../process/roles.js';
+import { currentDepartments,currentResponsibleRoles } from '../process/tasks.js';
+import { availableTransitions,type ProcessStatus } from '../process/workflow.js';
+
+export const config = appConfig();
+
+export const jwtSecret = config.jwtSecret;
+
+export type Actor = { id: string; role: ProcessRole; name: string; sessionId: string };
+
+export type AuthedRequest = Request & { actor?: Actor };
+
+export function actor(req: Request): Actor { return (req as AuthedRequest).actor!; }
+
+export function fail(status: number, message: string): never { throw Object.assign(new Error(message), { status, safeMessage: true }); }
+
+export function text(value: unknown, max = 500): string { return typeof value === 'string' ? value.trim().slice(0, max) : ''; }
+
+export function id(value: unknown): string { if (typeof value !== 'string' || !/^[a-fA-F0-9]{24}$/.test(value)) fail(400, 'Invalid identifier'); return value; }
+
+export function requireRole(user: Actor, ...roles: ProcessRole[]): void { if (!equivalentRoles(user.role).some(role => roles.includes(role))) fail(403, 'Not permitted'); }
+
+
+
+
+
+export async function getCase(req: Request) {
+  const item = await ProcessCaseModel.findOne({ _id: id(req.params.id), ...(req.method === 'GET' ? caseReadVisibility(actor(req).role, actor(req).id) : caseVisibility(actor(req).role, actor(req).id)) });
+  if (!item) return fail(404, 'Case not found');
+  return item;
+}
+
+export function caseResponse(item: Awaited<ReturnType<typeof getCase>>, user: Actor) {
+  const result = item.toObject();
+  delete (result as { documents?: unknown }).documents;
+  delete (result as { pendingUploads?: unknown }).pendingUploads;
+  delete (result as { notifications?: unknown }).notifications;
+  // Bank and admin executives do not need installation photographs or DCR files.
+  if (!['MD', 'PC', 'AH', 'OH', 'OE', 'VDR', 'DISCOM', 'BH'].includes(user.role)) result.attachments.splice(0);
+  for (const attachment of result.attachments) delete (attachment as { key?: string }).key;
+  const canViewBank = ['MD', 'PC', 'AH', 'BH', 'DISCOM', 'BE'].includes(user.role);
+  const canViewAdmin = ['MD', 'PC', 'AH', 'AE'].includes(user.role);
+  if (!canViewBank && user.role !== 'VDR') delete (result as { bankProgress?: unknown }).bankProgress;
+  result.followUps = result.followUps.filter(followUp => followUp.kind === 'BANK' ? canViewBank : canViewAdmin) as typeof result.followUps;
+  result.history = result.history.filter(entry => entry.kind !== 'BANK_PROGRESS' || canViewBank).filter(entry => entry.kind !== 'FOLLOW_UP' || ((entry.after as { kind?: string } | undefined)?.kind === 'BANK' ? canViewBank : canViewAdmin)) as typeof result.history;
+  for (const entry of result.history) {
+    delete (entry as { idempotencyKeyHash?: string }).idempotencyKeyHash;
+    delete (entry as { commandHash?: string }).commandHash;
+  }
+  if (!['MD', 'PC', 'AH', 'AE'].includes(user.role)) delete (result as { adminReview?: unknown }).adminReview;
+  if (!['MD', 'PC', 'AH', 'BH', 'DISCOM', 'BE', 'VDR'].includes(user.role)) {
+    delete (result as { loanAmount?: unknown }).loanAmount;
+    delete (result as { loanAmountPaise?: unknown }).loanAmountPaise;
+    delete (result as { utrKeys?: unknown }).utrKeys;
+    delete (result as { pendingDisbursement?: unknown }).pendingDisbursement;
+    delete (result as { disbursements?: unknown }).disbursements;
+    delete (result as { rejectedDisbursements?: unknown }).rejectedDisbursements;
+    if (user.role !== 'AE') delete (result as { subsidy?: unknown }).subsidy;
+    for (const entry of result.history) if (entry.fromStatus === 'DISBURSEMENT_SUBMITTED') { delete entry.before; delete entry.after; }
+    if (user.role !== 'AE') for (const entry of result.history) if (['SENT_FOR_SUBSIDY', 'SUBSIDY_IN_PROCESS', 'SUBSIDY_DONE'].includes(entry.toStatus ?? '')) { delete entry.before; delete entry.after; }
+  } else {
+    const sanctioned = item.loanAmountPaise ?? toPaise(item.loanAmount ?? 0);
+    const paid = verifiedPaise(item.disbursements);
+    const pending = item.pendingDisbursement?.amountPaise ?? (item.pendingDisbursement?.amount ? toPaise(item.pendingDisbursement.amount) : 0);
+    (result as typeof result & { financialSummary?: ReturnType<typeof loanSummary> }).financialSummary = loanSummary(sanctioned, paid, pending);
+    if (user.role === 'VDR') {
+      delete (result as { utrKeys?: unknown }).utrKeys;
+      delete (result as { subsidy?: unknown }).subsidy;
+      for (const entry of result.history) if (['SENT_FOR_SUBSIDY', 'SUBSIDY_IN_PROCESS', 'SUBSIDY_DONE'].includes(entry.toStatus ?? '')) { delete entry.before; delete entry.after; }
+    } else if (!item.subsidy?.status) {
+      const completed = item.status === 'SUBSIDY_DONE' || item.history.some(entry => entry.toStatus === 'SUBSIDY_DONE');
+      const status: 'DONE' | 'IN_PROCESS' | 'SENT' | undefined = completed ? 'DONE' : item.status === 'SUBSIDY_IN_PROCESS' ? 'IN_PROCESS' : item.status === 'SENT_FOR_SUBSIDY' ? 'SENT' : undefined;
+      if (status) (result as typeof result & { subsidy?: { status: string } }).subsidy = { ...(result.subsidy ?? {}), status };
+    }
+  }
+  return result;
+}
+
+/** Resolve legacy assignment references after case visibility and history redaction. */
+export async function resolveActivityNames<T extends { history: { kind: string; before?: unknown; after?: unknown }[] }>(result: T): Promise<T> {
+  const entries = result.history.filter(entry => entry.kind === 'ASSIGNMENT');
+  const ids = new Set<string>();
+  for (const entry of entries) for (const value of [entry.before, entry.after]) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
+    const data = value as Record<string, unknown>;
+    if (typeof data.userName === 'string' && data.userName.trim()) continue;
+    const id = data.userId == null ? '' : String(data.userId);
+    if (/^[a-fA-F0-9]{24}$/.test(id)) ids.add(id);
+  }
+  const users = ids.size ? await ProcessUserModel.find({ _id: { $in: [...ids] } }).select('name').lean() : [];
+  const names = new Map(users.map(user => [user._id.toString(), user.name]));
+  for (const entry of entries) for (const value of [entry.before, entry.after]) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
+    const data = value as Record<string, unknown>;
+    if (typeof data.userName === 'string' && data.userName.trim()) continue;
+    const id = data.userId == null ? '' : String(data.userId);
+    data.userName = id ? names.get(id.toLowerCase()) || 'Unknown user' : 'Unassigned';
+  }
+  return result;
+}
+
+export function notifyCase(item: Awaited<ReturnType<typeof getCase>>, message: string, extraRole?: ProcessRole, targetUser?: Types.ObjectId) {
+  const roles = new Set<ProcessRole>(['MD', 'PC', 'AH']);
+  if (extraRole) roles.add(extraRole);
+  for (const targetRole of roles) item.notifications.push({ targetRole, message, createdAt: new Date(), readBy: [] });
+  if (targetUser) item.notifications.push({ targetUser, message, createdAt: new Date(), readBy: [] });
+  if (item.notifications.length > 300) item.set('notifications', item.notifications.slice(-300));
+}
+
+export function notifyTransition(item: Awaited<ReturnType<typeof getCase>>, status: ProcessStatus, from?: ProcessStatus, remark?: string) {
+  const returningName = (from === 'NAME_MODIFICATION_DONE' && status === 'NAME_CHANGE') || (from === 'NAME_CORRECTION_DONE' && status === 'NAME_CORRECTION');
+  if (returningName) {
+    const kind = status === 'NAME_CHANGE' ? 'Name change' : 'Name correction';
+    const message = `${kind} returned for rework: ${remark ?? ''}`.slice(0, 160);
+    notifyCase(item, message, 'DISCOM', item.assignedBE ?? undefined);
+    return;
+  }
+  const roleTargets: Partial<Record<ProcessStatus, ProcessRole>> = {
+    NAME_CHANGE: 'DISCOM', NAME_CORRECTION: 'DISCOM', NAME_CHANGE_IN_PROCESS: 'DISCOM', NAME_CORRECTION_IN_PROCESS: 'DISCOM', NAME_MODIFICATION_DONE: 'DISCOM', NAME_CORRECTION_DONE: 'DISCOM', BANK_LOAN: 'BH', BANK_LOAN_DONE: 'BH', DOCUMENT_SUBMITTED_TO_BANK: 'BH', DISBURSEMENT_SUBMITTED: 'BH', DISBURSEMENT_DONE: 'OH',
+    MATERIAL_NOT_AVAILABLE: 'OH', MATERIAL_DISPATCHED: 'OH', INSTALLATION_HOLD: 'OH', INSTALLATION_IN_PROCESS: 'OH', INSTALLATION_DONE: 'OH', DCR_DONE: 'DISCOM',
+    GENERATION_METER_SENT_TO_OH: 'OH', GENERATION_METER_INSTALLED: 'DISCOM', GENERATION_METER_ON: 'AH', SUBSIDY_DONE: 'BH'
+  };
+  const targetUser = status === 'DISBURSEMENT_REJECTED' ? item.assignedBE : ['NAME_MODIFICATION_DONE', 'NAME_CORRECTION_DONE', 'GENERATION_METER_ON'].includes(status) ? item.assignedAE :
+    status === 'SEND_TO_VENDOR' || status === 'INSTALLATION_DONE' ? item.assignedVendor : undefined;
+  if (status === 'SUBSIDY_DONE' && (item.loanAmountPaise ?? toPaise(item.loanAmount ?? 0)) <= verifiedPaise(item.disbursements)) delete roleTargets.SUBSIDY_DONE;
+  if (status === 'DISBURSEMENT_DONE' && item.status === 'SUBSIDY_DONE') delete roleTargets.DISBURSEMENT_DONE;
+  notifyCase(item, `Case status: ${status === 'BANK_LOAN_DONE' ? 'online bank loan form filled' : status.replaceAll('_', ' ').toLowerCase()}`, roleTargets[status], targetUser ?? undefined);
+}
+
+
+
+
+
+export async function documentReadiness(item: Awaited<ReturnType<typeof getCase>>) {
+  const management = item.customerSource === 'MANAGEMENT'
+    ? await CustomerDocumentModel.find({ customer: item.customer }).select('documentType uploadedAt').sort({ uploadedAt: -1, _id: -1 }).lean()
+    : [];
+  return bankDocumentReadiness(management, [...item.documents].reverse(), item.adminReview?.documentReviews ?? []);
+}
+
+
+
+
+
+export const customerSummary = 'customerName customerCode mobileNumber siteAddress requiredCapacityKW';
+
+export async function populateCustomers<T extends { customerSource?: string | null }>(rows: T[]): Promise<void> {
+  await Promise.all([
+    ProcessCaseModel.populate(rows.filter(row => row.customerSource !== 'PROCESS'), { path: 'customer', model: CustomerModel, select: customerSummary }),
+    ProcessCaseModel.populate(rows.filter(row => row.customerSource === 'PROCESS'), { path: 'customer', model: ProcessCustomerModel, select: customerSummary })
+  ]);
+}
+
+export async function availableCaseActions(item: Awaited<ReturnType<typeof getCase>>, user: Actor) {
+  const outstanding = (item.loanAmountPaise ?? toPaise(item.loanAmount ?? 0)) > verifiedPaise(item.disbursements);
+  const readiness = ['MD', 'PC', 'AH', 'AE'].includes(user.role) ? await documentReadiness(item) : undefined;
+  const actions = availableTransitions(item.status as ProcessStatus, user.role, isAssigned(user.role, user.id, item), outstanding)
+    .filter(status => status !== 'BANK_LOAN_DONE' || item.status === 'BANK_LOAN' || readiness?.ready);
+  return { caseId: item.id, status: item.status, version: item.__v ?? 0, availableTransitions: actions, currentDepartments: currentDepartments(item.status as ProcessStatus, outstanding), responsibleRoles: currentResponsibleRoles(item.status as ProcessStatus, outstanding) };
+}
+
+export async function getCustomerCase(req: Request) {
+  const item = await ProcessCaseModel.findOne({ customer: id(req.params.customerId), ...(req.method === 'GET' ? caseReadVisibility(actor(req).role, actor(req).id) : caseVisibility(actor(req).role, actor(req).id)) });
+  if (!item) return fail(404, 'Case not found');
+  return item;
+}
+
+export function dateOnly(value: unknown): Date {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return fail(400, 'Use a valid date in YYYY-MM-DD format');
+  const date = new Date(`${value}T00:00:00.000Z`);
+  if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value) return fail(400, 'Use a valid date in YYYY-MM-DD format');
+  return date;
+}
+
+
+
+export const bucket = process.env.PROCESS_S3_BUCKET;
+
+export const s3 = new S3Client(process.env.AWS_REGION ? { region: process.env.AWS_REGION } : {});
+
+
+
+
+
+
+
+
+
+
+
+/** The review is valid only for the current uploaded approval PDF. */
+export function bankApprovalVerified(item: Awaited<ReturnType<typeof getCase>>): boolean {
+  const doc = item.documents.find(d => d.documentType === 'DIGITAL_APPROVAL_LETTER_AND_QUOTATION' && d.source === 'S3' && d.mimeType === 'application/pdf' && ['CLEAN', 'NOT_SCANNED'].includes(d.scanStatus ?? '') && d.key);
+  return !!doc && item.bankApprovalReview?.decision === 'VERIFIED' && item.bankApprovalReview.document?.toString() === doc._id.toString() && !!item.bankApprovalReview.reviewedBy;
+}
