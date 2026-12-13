@@ -1,8 +1,9 @@
 import React from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ProcessHubApp } from './src/app/ProcessHubApp';
+import { MotionProvider } from './src/components/Motion';
 import './global.css';
 
 export default function App() {
-  return <SafeAreaProvider><ProcessHubApp /></SafeAreaProvider>;
+  return <SafeAreaProvider><MotionProvider><ProcessHubApp /></MotionProvider></SafeAreaProvider>;
 }
