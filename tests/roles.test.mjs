@@ -2,16 +2,20 @@ import assert from 'node:assert/strict';
 import { label, roleLabel } from '../src/utils/format.ts';
 assert.equal(roleLabel('BE'), 'BANK and DISCOM Executive');
 assert.equal(label('BE'), 'BANK and DISCOM Executive');
-assert.equal(roleLabel('BH'), 'Bank Head');
+assert.equal(roleLabel('BH'), 'Bank and Discom Head (BDH)');
+assert.equal(roleLabel('ABDH'), 'Assistant Bank and Discom Head (ABDH)');
+assert.equal(roleLabel('ACCOUNTANT'), 'Accountant');
+assert.equal(roleLabel('DISCOM'), 'Bank and Discom Head (BDH)');
 assert.equal(roleLabel('AH'), 'Admin Head');
 assert.equal(roleLabel('MD'), 'Managing Director');
 assert.equal(roleLabel('OH'), 'Operation Head');
+assert.equal(roleLabel('AOH'), 'Assistant Operation Head (AOH)');
 assert.equal(roleLabel('PC'), 'Process Coordinator');
 assert.equal(roleLabel('UNKNOWN'), 'UNKNOWN');
 import { navigationFor } from '../src/app/navigation.ts';
 import { assignmentRolesFor, matchingActions } from '../src/features/cases/actions.ts';
 
-const roles = ['MD', 'PC', 'AH', 'AE', 'BH', 'BE', 'OH', 'OE', 'VDR', 'DISCOM', 'CP', 'RM'];
+const roles = ['MD', 'PC', 'AH', 'AE', 'BH', 'ABDH', 'BE', 'OH', 'AOH', 'OE', 'VDR', 'DISCOM', 'CP', 'RM', 'ACCOUNTANT'];
 for (const role of roles) {
   const navigation = navigationFor(role);
   assert(navigation.includes('PIPELINE'), `${role} can access the pipeline`);
@@ -31,11 +35,13 @@ assert.equal(matchingActions('case-1', 'BANK_LOAN', undefined, ['A'], actions), 
 
 assert.deepEqual(assignmentRolesFor('AH', 'BANK_LOAN', false), ['CP', 'RM']);
 assert.deepEqual(assignmentRolesFor('AH', 'BANK_LOAN', true), ['AE', 'CP', 'RM']);
-assert.deepEqual(assignmentRolesFor('BH', 'BANK_LOAN', false), ['BE']);
+assert.deepEqual(assignmentRolesFor('BH', 'BANK_LOAN', false), ['BE', 'ABDH']);
+assert.deepEqual(assignmentRolesFor('ABDH', 'BANK_LOAN', false), assignmentRolesFor('BH', 'BANK_LOAN', false));
 assert.deepEqual(assignmentRolesFor('DISCOM', 'BANK_LOAN', false), assignmentRolesFor('BH', 'BANK_LOAN', false));
-assert.deepEqual(assignmentRolesFor('BH', 'MATERIAL_DISPATCHED', true), []);
-assert.deepEqual(assignmentRolesFor('OH', 'MATERIAL_DISPATCHED', false), ['OE']);
-assert.deepEqual(assignmentRolesFor('OH', 'SEND_TO_VENDOR', false), ['VDR']);
+assert.deepEqual(assignmentRolesFor('BH', 'MATERIAL_DISPATCHED', true), ['ABDH']);
+assert.deepEqual(assignmentRolesFor('OH', 'MATERIAL_DISPATCHED', false), ['OE', 'AOH']);
+assert.deepEqual(assignmentRolesFor('AOH', 'MATERIAL_DISPATCHED', false), ['OE', 'AOH']);
+assert.deepEqual(assignmentRolesFor('OH', 'SEND_TO_VENDOR', false), ['VDR', 'AOH']);
 assert.deepEqual(assignmentRolesFor('VDR', 'SEND_TO_VENDOR', true), []);
 console.log('Role navigation and case action checks passed');
 

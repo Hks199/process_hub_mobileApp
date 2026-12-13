@@ -1,6 +1,6 @@
 /** Presentation only. The backend authorizes every request. */
 export function navigationFor(role: string): string[] {
-  if (!['MD', 'PC', 'AH', 'AE', 'BH', 'BE', 'OH', 'OE', 'VDR', 'DISCOM', 'CP', 'RM'].includes(role)) return [];
+  if (!['MD', 'PC', 'AH', 'AE', 'BH', 'ABDH', 'BE', 'OH', 'AOH', 'OE', 'VDR', 'DISCOM', 'CP', 'RM', 'ACCOUNTANT'].includes(role)) return [];
   return [
     'PIPELINE',
     ...(['MD', 'PC', 'AH'].includes(role) ? ['CUSTOMERS'] : []),
