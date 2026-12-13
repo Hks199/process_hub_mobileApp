@@ -1,3 +1,4 @@
+import { roleActivity } from '../src/features/cases/activityScope.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { filterLoadedCases } from '../src/features/cases/pipeline.ts';
@@ -46,4 +47,21 @@ test('date presets use inclusive UTC days and keep filters on subsequent pages',
   assert.equal(validateCaseDates({from:'2026-02-02',to:'2026-02-01'}),'From date must not be after to date.');
   const params=new URLSearchParams(casePageQuery({from:'2026-01-01',to:'2026-01-10'},'test-cursor','vendor-id'));
   assert.equal(params.get('from'),'2026-01-01');assert.equal(params.get('to'),'2026-01-10');assert.equal(params.get('cursor'),'test-cursor');assert.equal(params.get('vendor'),'vendor-id');
+});
+
+test('activity history shows role stages, assignments and related-role work', () => {
+  const entries = [
+    {kind:'STATUS',fromStatus:'ADMIN_REVIEW',toStatus:'NAME_CHANGE',actorRole:'AE'},
+    {kind:'NOTE',actorRole:'AH'},
+    {kind:'STATUS',fromStatus:'SEND_TO_VENDOR',toStatus:'MATERIAL_DISPATCHED',actorRole:'VDR'},
+    {kind:'ASSIGNMENT',actorRole:'BH',after:{role:'BE'}},
+    {kind:'NOTE',actorRole:'DISCOM'},
+    {kind:'NOTE',actorRole:'OE'}
+  ];
+  assert.deepEqual(roleActivity(entries,'MD',[]),entries);
+  assert.deepEqual(roleActivity(entries,'PC',[]),entries);
+  assert.deepEqual(roleActivity(entries,'BE',['NAME_CHANGE']),[entries[0],entries[1],entries[3]]);
+  assert.deepEqual(roleActivity(entries,'BH',['NAME_CHANGE']),[entries[0],entries[1],entries[3],entries[4]]);
+  assert.deepEqual(roleActivity(entries,'DISCOM',['NAME_CHANGE']),[entries[0],entries[1],entries[3],entries[4]]);
+  assert.deepEqual(roleActivity(entries,'OE',['MATERIAL_DISPATCHED']),[entries[2],entries[3],entries[4],entries[5]]);
 });

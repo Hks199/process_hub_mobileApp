@@ -4,4 +4,4 @@ const roleNames: Record<string, string> = {
   VDR: 'Vendor', DISCOM: 'Distribution Company (DISCOM)'
 };
 export const roleLabel = (role: string): string => roleNames[role] ?? role;
-export const label = (value: string): string => roleNames[value] ? roleNames[value] : value === 'BANK_LOAN_DONE' ? 'Online Bank Loan Form Filled' : value.replaceAll('_', ' ').toLowerCase().replace(/\b\w/g, char => char.toUpperCase());
+export const label = (value: string): string => roleNames[value] ? roleNames[value] : value === 'BANK_LOAN_DONE' ? 'Bank Loan Online Done' : value.replaceAll('_', ' ').toLowerCase().replace(/\b\w/g, char => char.toUpperCase());
