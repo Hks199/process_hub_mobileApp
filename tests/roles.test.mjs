@@ -11,7 +11,7 @@ assert.equal(roleLabel('UNKNOWN'), 'UNKNOWN');
 import { navigationFor } from '../src/app/navigation.ts';
 import { assignmentRolesFor, matchingActions } from '../src/features/cases/actions.ts';
 
-const roles = ['MD', 'PC', 'AH', 'AE', 'BH', 'BE', 'OH', 'OE', 'VDR', 'DISCOM'];
+const roles = ['MD', 'PC', 'AH', 'AE', 'BH', 'BE', 'OH', 'OE', 'VDR', 'DISCOM', 'CP', 'RM'];
 for (const role of roles) {
   const navigation = navigationFor(role);
   assert(navigation.includes('PIPELINE'), `${role} can access the pipeline`);
@@ -29,8 +29,8 @@ assert.equal(matchingActions('case-1', 'OTHER', 3, ['A'], actions), null);
 assert.equal(matchingActions('case-1', 'BANK_LOAN', 4, ['A'], actions), null);
 assert.equal(matchingActions('case-1', 'BANK_LOAN', undefined, ['A'], actions), null);
 
-assert.deepEqual(assignmentRolesFor('AH', 'BANK_LOAN', false), []);
-assert.deepEqual(assignmentRolesFor('AH', 'BANK_LOAN', true), ['AE']);
+assert.deepEqual(assignmentRolesFor('AH', 'BANK_LOAN', false), ['CP', 'RM']);
+assert.deepEqual(assignmentRolesFor('AH', 'BANK_LOAN', true), ['AE', 'CP', 'RM']);
 assert.deepEqual(assignmentRolesFor('BH', 'BANK_LOAN', false), ['BE']);
 assert.deepEqual(assignmentRolesFor('DISCOM', 'BANK_LOAN', false), assignmentRolesFor('BH', 'BANK_LOAN', false));
 assert.deepEqual(assignmentRolesFor('BH', 'MATERIAL_DISPATCHED', true), []);
@@ -38,3 +38,6 @@ assert.deepEqual(assignmentRolesFor('OH', 'MATERIAL_DISPATCHED', false), ['OE'])
 assert.deepEqual(assignmentRolesFor('OH', 'SEND_TO_VENDOR', false), ['VDR']);
 assert.deepEqual(assignmentRolesFor('VDR', 'SEND_TO_VENDOR', true), []);
 console.log('Role navigation and case action checks passed');
+
+assert.deepEqual(assignmentRolesFor('AH', 'ADMIN_REVIEW', false), ['CP', 'RM']);
+assert.ok(assignmentRolesFor('MD', 'ADMIN_REVIEW', false).includes('CP'));
