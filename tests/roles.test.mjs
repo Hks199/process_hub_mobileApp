@@ -36,6 +36,8 @@ assert.equal(matchingActions('case-1', 'BANK_LOAN', undefined, ['A'], actions), 
 assert.deepEqual(assignmentRolesFor('AH', 'BANK_LOAN', false), ['CP', 'RM']);
 assert.deepEqual(assignmentRolesFor('AH', 'BANK_LOAN', true), ['AE', 'CP', 'RM']);
 assert.deepEqual(assignmentRolesFor('BH', 'BANK_LOAN', false), ['BE', 'ABDH']);
+assert.deepEqual(assignmentRolesFor('BH', 'BANK_LOAN_DONE', false), ['BE', 'CP']);
+assert.deepEqual(assignmentRolesFor('ABDH', 'BANK_LOAN_DONE', false), ['BE', 'CP']);
 assert.deepEqual(assignmentRolesFor('ABDH', 'BANK_LOAN', false), assignmentRolesFor('BH', 'BANK_LOAN', false));
 assert.deepEqual(assignmentRolesFor('DISCOM', 'BANK_LOAN', false), assignmentRolesFor('BH', 'BANK_LOAN', false));
 assert.deepEqual(assignmentRolesFor('BH', 'MATERIAL_DISPATCHED', true), ['ABDH']);

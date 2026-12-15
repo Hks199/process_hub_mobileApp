@@ -5,7 +5,7 @@ export type CaseActions = {
   caseId: string;
   status: string;
   version: number;
-  availableTransitions: string[];
+  availableTransitions: string[]; assignmentIssue?: 'BANK_ASSIGNMENT_REQUIRED' | 'BANK_ASSIGNED_TO_OTHER';
   currentDepartments: string[];
   responsibleRoles: string[];
 };
@@ -22,6 +22,7 @@ export function assignmentRolesFor(role: string, status: string, customerVerifie
   return roles.filter(candidate => {
     if (candidate === 'AOH') return ['DISBURSEMENT_DONE', 'SEND_TO_VENDOR', 'MATERIAL_NOT_AVAILABLE', 'MATERIAL_DISPATCHED', 'INSTALLATION_HOLD', 'INSTALLATION_IN_PROCESS', 'INSTALLATION_DONE', 'GENERATION_METER_SENT_TO_OH', 'GENERATION_METER_INSTALLED'].includes(status);
     if (candidate === 'AE') return customerVerified;
+    if (candidate === 'ABDH' && status === 'BANK_LOAN_DONE' && ['BH','ABDH','DISCOM'].includes(role)) return false;
     if (candidate === 'CP' || candidate === 'RM' || candidate === 'ABDH') return true;
     if (candidate === 'BE') return departmentForStatus(status) === 'DISCOM' || ['BANK_LOAN', 'BANK_LOAN_DONE', 'DOCUMENT_SUBMITTED_TO_BANK', 'PHS_DONE', 'LOAN_SANCTION_DONE', 'SUBSIDY_DONE', 'DISBURSEMENT_REJECTED'].includes(status);
     if (candidate === 'OE') return ['MATERIAL_DISPATCHED', 'INSTALLATION_HOLD', 'INSTALLATION_IN_PROCESS'].includes(status);
