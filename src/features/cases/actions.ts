@@ -25,7 +25,7 @@ export function assignmentRolesFor(role: string, status: string, customerVerifie
     if (candidate === 'ABDH' && status === 'BANK_LOAN_DONE' && ['BH','ABDH','DISCOM'].includes(role)) return false;
     if (candidate === 'CP' || candidate === 'RM' || candidate === 'ABDH') return true;
     if (candidate === 'BE') return departmentForStatus(status) === 'DISCOM' || ['BANK_LOAN', 'BANK_LOAN_DONE', 'DOCUMENT_SUBMITTED_TO_BANK', 'PHS_DONE', 'LOAN_SANCTION_DONE', 'SUBSIDY_DONE', 'DISBURSEMENT_REJECTED'].includes(status);
-    if (candidate === 'OE') return ['MATERIAL_DISPATCHED', 'MATERIAL_UNLOADED', 'INSTALLATION_HOLD', 'INSTALLATION_IN_PROCESS', 'GENERATION_METER_ISSUED'].includes(status);
+    if (candidate === 'OE') return ['MATERIAL_DISPATCHED', 'MATERIAL_UNLOADED', 'INSTALLATION_HOLD', 'INSTALLATION_IN_PROCESS', 'GENERATION_METER_ISSUED', 'GENERATION_METER_INSTALLATION_DONE'].includes(status);
     return ['DISBURSEMENT_DONE', 'SEND_TO_VENDOR', 'MATERIAL_NOT_AVAILABLE'].includes(status);
   });
 }
