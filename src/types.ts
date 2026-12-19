@@ -5,6 +5,7 @@ export type Person={_id:string;name:string;email?:string;role:string;isActive:bo
 
 /** Fields returned by the paginated list; detail-only fields are not included. */
 export type CaseSummary = {
+  stageOwners?: {role:string;name:string|null;scope:string}[];
   _id: string;
   status: string;
   customer: { customerName?: string; customerCode?: string; mobileNumber?: string; siteAddress?: string; requiredCapacityKW?: number } | null;
