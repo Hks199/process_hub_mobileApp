@@ -18,7 +18,7 @@ const development = typeof __DEV__ === 'undefined' ? true : __DEV__;
 export const API = normalizeApiUrl(process.env.EXPO_PUBLIC_API_URL || 'http://localhost:5001/api/v1', development);
 
 export class ApiError extends Error {
-  constructor(message: string, public readonly status: number, public readonly requestId?: string, public readonly requestPath?: string) {
+  constructor(message: string, public readonly status: number, public readonly requestId?: string, public readonly requestPath?: string, public readonly retryAfterSeconds?: number) {
     super(requestId ? `${message} (Request ID: ${requestId})` : message);
     this.name = 'ApiError';
   }
@@ -66,9 +66,11 @@ export async function parseResponse<T = unknown>(response: Response, path?: stri
   }
   if (!response.ok) {
     const record = data && typeof data === 'object' ? data as Record<string, unknown> : {};
-    const message = typeof record.error === 'string' && record.error.trim() ? record.error.replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 500) : fallback[response.status] || `Request failed (${response.status})`;
+    const rawRetry=response.headers.get('Retry-After');
+    const retryAfterSeconds=response.status===429&&rawRetry&&/^\d+$/.test(rawRetry)?Math.min(3600,Math.max(1,Number(rawRetry))):undefined;
+    const message=response.status===429?(retryAfterSeconds?`Too many requests. Please try again in ${retryAfterSeconds} seconds.`:fallback[429]):typeof record.error === 'string' && record.error.trim() ? record.error.replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 500) : fallback[response.status] || `Request failed (${response.status})`;
     const requestId = safeRequestId(response.headers.get('X-Request-Id')) || safeRequestId(record.requestId);
-    throw new ApiError(message, response.status, requestId, path);
+    throw new ApiError(message, response.status, requestId, path, retryAfterSeconds);
   }
   return data as T;
 }

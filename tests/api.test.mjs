@@ -44,3 +44,8 @@ test('transport sends expected headers and distinguishes timeout from connection
     await assert.rejects(sendRequest('/cases', {}, 5), error => error instanceof NetworkError && error.reason === 'timeout');
   } finally { globalThis.fetch = original; }
 });
+
+test('rate-limit errors include the retry delay', async () => {
+  const response = new Response(JSON.stringify({ error: 'Too many requests' }), { status: 429, headers: { 'Retry-After': '45', 'Content-Type': 'application/json' } });
+  await assert.rejects(parseResponse(response, '/me'), error => error instanceof ApiError && error.retryAfterSeconds === 45 && error.message.includes('45 seconds'));
+});
