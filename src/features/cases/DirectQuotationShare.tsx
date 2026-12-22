@@ -1,3 +1,4 @@
+import { ErrorToast } from '../../components/Toast';
 import React,{useState} from 'react';
 import {Linking,Text,TouchableOpacity,View} from 'react-native';
 import * as Crypto from 'expo-crypto';
@@ -26,5 +27,5 @@ export function DirectQuotationShare({caseId,documentId,customerName,token}:{cas
    const file=new File(Paths.cache,`quotation-${Crypto.randomUUID()}.pdf`);file.create();file.write(new Uint8Array(data));
    try{await Sharing.shareAsync(file.uri,{mimeType:'application/pdf',UTI:'com.adobe.pdf',dialogTitle:'Share quotation PDF'});}finally{setTimeout(()=>{try{if(file.exists)file.delete()}catch{}},30*60*1000)}
   }catch(e){setError(e instanceof Error?e.message:'Unable to share the PDF.')}finally{setBusy(false)}};
- return <View>{!!error&&<Text>{error}</Text>}<TouchableOpacity style={s.button} disabled={busy} onPress={()=>void share()}><Text style={s.buttonText}>{busy?'Please wait…':'Share PDF'}</Text></TouchableOpacity><TouchableOpacity style={s.button} disabled={busy} onPress={()=>void sendMessage()}><Text style={s.buttonText}>Send message with download link</Text></TouchableOpacity><Text style={s.muted}>Choose WhatsApp to share the PDF, then send the message and its download link to the same recipient. The link is available for up to 24 hours.</Text></View>;
+ return <View>{<ErrorToast message={error}/> }<TouchableOpacity style={s.button} disabled={busy} onPress={()=>void share()}><Text style={s.buttonText}>{busy?'Please wait…':'Share PDF'}</Text></TouchableOpacity><TouchableOpacity style={s.button} disabled={busy} onPress={()=>void sendMessage()}><Text style={s.buttonText}>Send message with download link</Text></TouchableOpacity><Text style={s.muted}>Choose WhatsApp to share the PDF, then send the message and its download link to the same recipient. The link is available for up to 24 hours.</Text></View>;
 }

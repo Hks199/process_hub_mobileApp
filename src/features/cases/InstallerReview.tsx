@@ -1,3 +1,4 @@
+import { ErrorToast } from '../../components/Toast';
 import React, { useEffect, useState } from 'react';
 import { Linking, Text, TextInput, View } from 'react-native';
 import { ActionButton } from '../../components/Controls';
@@ -52,7 +53,7 @@ export function InstallerReview({ caseId, status, customerName, api, onChanged }
   return <View style={s.card}>
     <Text style={s.heading}>Installation team & verification</Text>
     <Text style={s.muted}>Create a secure customer-specific link and send it to the installer on WhatsApp. The link expires after seven days.</Text>
-    {!!error && <Text accessibilityRole="alert">{error}</Text>}
+    {<ErrorToast message={error}/> }
     {eligible && !review && <ActionButton title="Generate link & open WhatsApp" disabled={busy} onPress={() => void generate()} />}
     {!!share && !review && <ActionButton title="Open WhatsApp again" secondary disabled={busy} onPress={() => void Linking.openURL(share)} />}
     {!!review && <>
