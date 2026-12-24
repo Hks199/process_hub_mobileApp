@@ -19,14 +19,14 @@ export function InstallerReview({ caseId, status, customerName, api, onChanged }
     catch (e) { setError(e instanceof Error ? e.message : 'Could not load installation review'); }
   }
   useEffect(() => { void load(); }, [caseId, status]);
-  async function generate() {
+  async function generate(openUpload = false) {
     setBusy(true); setError('');
     try {
       const result = await api(`/cases/${caseId}/installer-link`, 'POST');
       const link = `https://processhubwebapp.vercel.app/install#${result.token}`;
       const message = `Hello, please complete the solar installation for ${customerName}. Upload the installation photos and video using this secure Sunvika Pvt. Ltd. link: ${link}`;
       const url = `https://wa.me/?text=${encodeURIComponent(message)}`;
-      setShare(url); await Linking.openURL(url);
+      setShare(url); await Linking.openURL(openUpload ? link : url);
     } catch (e) { setError(e instanceof Error ? e.message : 'Could not create link'); }
     finally { setBusy(false); }
   }
@@ -55,6 +55,8 @@ export function InstallerReview({ caseId, status, customerName, api, onChanged }
     <Text style={s.muted}>Create a secure customer-specific link and send it to the installer on WhatsApp. The link expires after seven days.</Text>
     {<ErrorToast message={error}/> }
     {eligible && !review && <ActionButton title="Generate link & open WhatsApp" disabled={busy} onPress={() => void generate()} />}
+    {eligible && !review && <ActionButton title="Open installation upload myself" secondary disabled={busy} onPress={() => void generate(true)} />}
+    {eligible && !review && <ActionButton title="Refresh submitted evidence" secondary disabled={busy} onPress={() => void load()} />}
     {!!share && !review && <ActionButton title="Open WhatsApp again" secondary disabled={busy} onPress={() => void Linking.openURL(share)} />}
     {!!review && <>
       <Text style={s.label}>{review.state === 'APPROVED' ? 'Installation verified' : 'Ready for your review'}</Text>
